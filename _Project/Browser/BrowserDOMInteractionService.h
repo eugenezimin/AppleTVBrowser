@@ -37,7 +37,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary *)activateVideoTargetAtDOMPoint:(CGPoint)point
                                          webView:(BrowserWebView *)webView
                                          timeout:(NSTimeInterval)timeout;
-
+- (void)resolveAndScrollContainerAtWebViewPoint:(CGPoint)webViewPoint
+                                        webView:(BrowserWebView *)webView
+                                          delta:(CGPoint)delta
+                                     completion:(void (^ _Nullable)(BOOL hasDOMTarget, BOOL didMove))completion;
+- (void)scrollActiveContainerByDelta:(CGPoint)delta
+                             webView:(BrowserWebView *)webView
+                          completion:(void (^ _Nullable)(BOOL hasDOMTarget, BOOL didMove))completion;
+- (void)clearActiveScrollContainerInWebView:(BrowserWebView *)webView;
 @end
 
 NS_ASSUME_NONNULL_END

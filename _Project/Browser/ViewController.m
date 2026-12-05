@@ -705,6 +705,41 @@ static UIColor *kTextColor(void) {
     [self.tabCoordinator persistSession];
 }
 
+- (void)browserRemoteInputControllerBeginDOMScrollAtCursorPoint:(CGPoint)point
+                                                          delta:(CGPoint)delta
+                                                     completion:(void (^)(BOOL hasDOMTarget, BOOL didMove))completion {
+    if (self.webview == nil || self.webview.request == nil) {
+        if (completion != nil) {
+            completion(NO, NO);
+        }
+        return;
+    }
+
+    CGPoint webPoint = [self.view convertPoint:point toView:self.webview];
+    [self.domInteractionService resolveAndScrollContainerAtWebViewPoint:webPoint
+                                                                webView:self.webview
+                                                                  delta:delta
+                                                             completion:completion];
+}
+
+- (void)browserRemoteInputControllerContinueDOMScrollWithDelta:(CGPoint)delta
+                                                    completion:(void (^)(BOOL hasDOMTarget, BOOL didMove))completion {
+    if (self.webview == nil || self.webview.request == nil) {
+        if (completion != nil) {
+            completion(NO, NO);
+        }
+        return;
+    }
+
+    [self.domInteractionService scrollActiveContainerByDelta:delta
+                                                     webView:self.webview
+                                                  completion:completion];
+}
+
+- (void)browserRemoteInputControllerEndDOMScroll {
+    [self.domInteractionService clearActiveScrollContainerInWebView:self.webview];
+}
+
 #pragma mark - BrowserWebViewDelegate
 
 - (BOOL)webView:(id)webView shouldCreateNewTabWithRequest:(NSURLRequest *)request navigationType:(NSInteger)navigationType {

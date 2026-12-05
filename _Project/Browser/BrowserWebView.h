@@ -39,6 +39,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)goBack;
 - (void)goForward;
 - (nullable NSString *)stringByEvaluatingJavaScriptFromString:(NSString * _Nonnull)script;
+- (void)evaluateJavaScript:(NSString * _Nonnull)script
+         completionHandler:(void (^ _Nullable)(NSString * _Nullable result, NSError * _Nullable error))completionHandler;
 - (NSString * _Nonnull)runtimeMediaPreferenceReport;
 - (void)setUserAgent:(NSString * _Nullable)userAgent;
 - (void)pauseAllMediaPlayback;

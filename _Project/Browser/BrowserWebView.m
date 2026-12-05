@@ -968,6 +968,30 @@ static void BrowserInstallUserScript(id configuration, NSString *source, BOOL fo
     return BrowserStringFromJavaScriptResult(evaluationResult);
 }
 
+- (void)evaluateJavaScript:(NSString *)script
+         completionHandler:(void (^)(NSString * _Nullable result, NSError * _Nullable error))completionHandler {
+    if (script.length == 0 || self.runtimeWebView == nil) {
+        if (completionHandler != nil) {
+            completionHandler(nil, nil);
+        }
+        return;
+    }
+
+    SEL selector = NSSelectorFromString(@"evaluateJavaScript:completionHandler:");
+    if (![self.runtimeWebView respondsToSelector:selector]) {
+        if (completionHandler != nil) {
+            completionHandler(nil, nil);
+        }
+        return;
+    }
+
+    ((void (*)(id, SEL, id, id))objc_msgSend)(self.runtimeWebView, selector, script, ^(id result, NSError *error) {
+        if (completionHandler != nil) {
+            completionHandler(error == nil ? BrowserStringFromJavaScriptResult(result) : nil, error);
+        }
+    });
+}
+
 - (void)pauseAllMediaPlayback {
     if (self.runtimeWebView == nil) {
         return;

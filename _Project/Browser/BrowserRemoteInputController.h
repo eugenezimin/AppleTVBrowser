@@ -23,6 +23,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)browserRemoteInputControllerHoverStateAtCursorPoint:(CGPoint)point;
 - (void)browserRemoteInputControllerSetWebInteractionEnabled:(BOOL)enabled;
 - (void)browserRemoteInputControllerPersistSession;
+- (void)browserRemoteInputControllerBeginDOMScrollAtCursorPoint:(CGPoint)point
+                                                          delta:(CGPoint)delta
+                                                     completion:(void (^)(BOOL hasDOMTarget, BOOL didMove))completion;
+- (void)browserRemoteInputControllerContinueDOMScrollWithDelta:(CGPoint)delta
+                                                    completion:(void (^)(BOOL hasDOMTarget, BOOL didMove))completion;
+- (void)browserRemoteInputControllerEndDOMScroll;
 
 @end
 

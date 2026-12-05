@@ -56,6 +56,13 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     }
 }
 
+typedef NS_ENUM(NSInteger, BrowserDOMScrollState) {
+    BrowserDOMScrollStateUnresolved = 0,
+    BrowserDOMScrollStateResolving,
+    BrowserDOMScrollStateActiveDOMTarget,
+    BrowserDOMScrollStatePageScrollOnly,
+};
+
 @interface BrowserRemoteInputController ()
 
 @property (nonatomic, weak) id<BrowserRemoteInputControllerHost> host;
@@ -73,6 +80,10 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
 @property (nonatomic) CFTimeInterval lastSelectPressTimestamp;
 @property (nonatomic) BOOL awaitingSecondSelectPress;
 @property (nonatomic) BOOL hoverStateUpdateScheduled;
+@property (nonatomic) BrowserDOMScrollState domScrollState;
+@property (nonatomic) CGPoint pendingDOMScrollDelta;
+@property (nonatomic) BOOL domScrollUpdateInFlight;
+@property (nonatomic) NSUInteger domScrollSessionToken;
 
 @end
 
@@ -105,11 +116,20 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     return self;
 }
 
+- (void)resetDOMScrollState {
+    self.domScrollSessionToken += 1;
+    self.domScrollState = BrowserDOMScrollStateUnresolved;
+    self.pendingDOMScrollDelta = CGPointZero;
+    self.domScrollUpdateInFlight = NO;
+    [self.host browserRemoteInputControllerEndDOMScroll];
+}
+
 - (void)setCursorModeEnabled:(BOOL)cursorModeEnabled {
     BOOL wasCursorModeEnabled = self.cursorModeEnabled;
     _cursorModeEnabled = cursorModeEnabled;
     self.lastTouchLocation = CGPointMake(-1, -1);
     [self stopManualScrollInertia];
+    [self resetDOMScrollState];
     [self refreshInteractionState];
     if (!wasCursorModeEnabled && cursorModeEnabled) {
         [self.host browserRemoteInputControllerPersistSession];
@@ -122,12 +142,107 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     BOOL shouldAllowWebInteraction = !self.cursorModeEnabled &&
         ![self.host browserRemoteInputControllerTabOverviewVisible] &&
         !topBarFocusActive;
-    scrollView.scrollEnabled = shouldAllowWebInteraction;
+    BOOL shouldEnableScrollView = shouldAllowWebInteraction &&
+        self.domScrollState != BrowserDOMScrollStateResolving &&
+        self.domScrollState != BrowserDOMScrollStateActiveDOMTarget;
+    scrollView.scrollEnabled = shouldEnableScrollView;
     self.manualScrollPanRecognizer.enabled = shouldAllowWebInteraction;
     [self.host browserRemoteInputControllerSetWebInteractionEnabled:shouldAllowWebInteraction];
     self.cursorView.hidden = !self.cursorModeEnabled ||
         [self.host browserRemoteInputControllerTabOverviewVisible] ||
         topBarFocusActive;
+}
+
+- (void)flushPendingDOMScrollDelta {
+    if (self.domScrollState != BrowserDOMScrollStateActiveDOMTarget || self.domScrollUpdateInFlight) {
+        return;
+    }
+
+    CGPoint delta = self.pendingDOMScrollDelta;
+    if (CGPointEqualToPoint(delta, CGPointZero)) {
+        return;
+    }
+
+    self.pendingDOMScrollDelta = CGPointZero;
+    self.domScrollUpdateInFlight = YES;
+    NSUInteger sessionToken = self.domScrollSessionToken;
+
+    __weak typeof(self) weakSelf = self;
+    [self.host browserRemoteInputControllerContinueDOMScrollWithDelta:delta completion:^(BOOL hasDOMTarget, BOOL didMove) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil || sessionToken != strongSelf.domScrollSessionToken) {
+            return;
+        }
+        strongSelf.domScrollUpdateInFlight = NO;
+        if (!hasDOMTarget) {
+            strongSelf.domScrollState = BrowserDOMScrollStatePageScrollOnly;
+            [strongSelf refreshInteractionState];
+            return;
+        }
+        if (!CGPointEqualToPoint(strongSelf.pendingDOMScrollDelta, CGPointZero)) {
+            [strongSelf flushPendingDOMScrollDelta];
+        } else if (!didMove && strongSelf.manualScrollDisplayLink != nil) {
+            [strongSelf stopManualScrollInertia];
+            [strongSelf.host browserRemoteInputControllerPersistSession];
+        }
+    }];
+}
+
+- (void)handleScrollDelta:(CGPoint)delta {
+    switch (self.domScrollState) {
+        case BrowserDOMScrollStateUnresolved: {
+            self.domScrollState = BrowserDOMScrollStateResolving;
+            self.domScrollUpdateInFlight = YES;
+            self.pendingDOMScrollDelta = CGPointZero;
+            [self refreshInteractionState];
+
+            NSUInteger sessionToken = self.domScrollSessionToken;
+            __weak typeof(self) weakSelf = self;
+            [self.host browserRemoteInputControllerBeginDOMScrollAtCursorPoint:self.cursorView.frame.origin
+                                                                         delta:delta
+                                                                    completion:^(BOOL hasDOMTarget, BOOL didMove) {
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (strongSelf == nil || sessionToken != strongSelf.domScrollSessionToken) {
+                    return;
+                }
+                strongSelf.domScrollUpdateInFlight = NO;
+                if (hasDOMTarget) {
+                    strongSelf.domScrollState = BrowserDOMScrollStateActiveDOMTarget;
+                    [strongSelf refreshInteractionState];
+                    if (!CGPointEqualToPoint(strongSelf.pendingDOMScrollDelta, CGPointZero)) {
+                        [strongSelf flushPendingDOMScrollDelta];
+                    } else if (!didMove && strongSelf.manualScrollDisplayLink != nil) {
+                        [strongSelf stopManualScrollInertia];
+                        [strongSelf.host browserRemoteInputControllerPersistSession];
+                    }
+                } else {
+                    strongSelf.domScrollState = BrowserDOMScrollStatePageScrollOnly;
+                    [strongSelf refreshInteractionState];
+                    CGPoint combinedDelta = CGPointMake(delta.x + strongSelf.pendingDOMScrollDelta.x,
+                                                        delta.y + strongSelf.pendingDOMScrollDelta.y);
+                    strongSelf.pendingDOMScrollDelta = CGPointZero;
+                    BOOL moved = [strongSelf applyManualScrollDelta:combinedDelta];
+                    if (!moved && strongSelf.manualScrollDisplayLink != nil) {
+                        [strongSelf stopManualScrollInertia];
+                        [strongSelf.host browserRemoteInputControllerPersistSession];
+                    }
+                }
+            }];
+            break;
+        }
+        case BrowserDOMScrollStateResolving:
+            self.pendingDOMScrollDelta = CGPointMake(self.pendingDOMScrollDelta.x + delta.x,
+                                                     self.pendingDOMScrollDelta.y + delta.y);
+            break;
+        case BrowserDOMScrollStateActiveDOMTarget:
+            self.pendingDOMScrollDelta = CGPointMake(self.pendingDOMScrollDelta.x + delta.x,
+                                                     self.pendingDOMScrollDelta.y + delta.y);
+            [self flushPendingDOMScrollDelta];
+            break;
+        case BrowserDOMScrollStatePageScrollOnly:
+            [self applyManualScrollDelta:delta];
+            break;
+    }
 }
 
 - (BOOL)applyManualScrollDelta:(CGPoint)delta {
@@ -183,7 +298,13 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
     self.manualScrollLastTimestamp = displayLink.timestamp;
 
     CGPoint step = CGPointMake(self.manualScrollVelocity.x * deltaTime, self.manualScrollVelocity.y * deltaTime);
-    BOOL didMove = [self applyManualScrollDelta:step];
+    BOOL didMove = YES;
+    if (self.domScrollState == BrowserDOMScrollStatePageScrollOnly ||
+        self.domScrollState == BrowserDOMScrollStateUnresolved) {
+        didMove = [self applyManualScrollDelta:step];
+    } else {
+        [self handleScrollDelta:step];
+    }
 
     CGFloat decay = pow(0.92, deltaTime * 60.0);
     self.manualScrollVelocity = CGPointMake(self.manualScrollVelocity.x * decay, self.manualScrollVelocity.y * decay);
@@ -272,11 +393,13 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
 
     if (gestureRecognizer.state == UIGestureRecognizerStateBegan) {
         [self stopManualScrollInertia];
+        [self resetDOMScrollState];
+        [self refreshInteractionState];
     }
 
     CGPoint translation = [gestureRecognizer translationInView:self.rootView];
     if (!CGPointEqualToPoint(translation, CGPointZero)) {
-        [self applyManualScrollDelta:CGPointMake(-translation.x, -translation.y)];
+        [self handleScrollDelta:CGPointMake(-translation.x, -translation.y)];
         [gestureRecognizer setTranslation:CGPointZero inView:self.rootView];
         self.manualScrollLastMovementTimestamp = CACurrentMediaTime();
     }
@@ -288,11 +411,17 @@ static NSString *BrowserPressPhaseString(UIPressPhase phase) {
             [self startManualScrollInertiaWithVelocity:CGPointMake(-velocity.x, -velocity.y)];
         } else {
             [self stopManualScrollInertia];
+            if (self.domScrollState == BrowserDOMScrollStateUnresolved) {
+                [self refreshInteractionState];
+            }
         }
         [self.host browserRemoteInputControllerPersistSession];
     } else if (gestureRecognizer.state == UIGestureRecognizerStateCancelled ||
                gestureRecognizer.state == UIGestureRecognizerStateFailed) {
         [self stopManualScrollInertia];
+        if (self.domScrollState == BrowserDOMScrollStateUnresolved) {
+            [self refreshInteractionState];
+        }
         [self.host browserRemoteInputControllerPersistSession];
     }
 }

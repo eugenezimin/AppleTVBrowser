@@ -120,14 +120,20 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                                          webView:webView
                                                                             body:[NSString stringWithFormat:@"var target = browserEditableTarget();"
                                                                                   "if (!target) { return 'false'; }"
-                                                                                  "if (typeof target.value !== 'undefined') { target.value = '%@'; }"
+                                                                                  "if (typeof target.value !== 'undefined') {"
+                                                                                      // Use the prototype's setter: frameworks such as React shadow "value" on the element
+                                                                                      // and ignore the input event if the value was assigned through that shadow.
+                                                                                      "var valueDescriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value');"
+                                                                                      "if (valueDescriptor && valueDescriptor.set) { valueDescriptor.set.call(target, '%@'); }"
+                                                                                      "else { target.value = '%@'; }"
+                                                                                  "}"
                                                                                   "else { target.textContent = '%@'; }"
                                                                                   "if (target.dispatchEvent) {"
                                                                                       "target.dispatchEvent(new Event('input', { bubbles: true }));"
                                                                                       "target.dispatchEvent(new Event('change', { bubbles: true }));"
                                                                                   "}"
                                                                                   "if (target.form) { target.form.submit(); }"
-                                                                                  "return 'true';", escapedText, escapedText]];
+                                                                                  "return 'true';", escapedText, escapedText, escapedText]];
     }];
     UIAlertAction *doneAction = [UIAlertAction actionWithTitle:@"Done"
                                                          style:UIAlertActionStyleDefault
@@ -138,13 +144,19 @@ static UIColor *BrowserPageActionTextColor(void) {
                                                                          webView:webView
                                                                             body:[NSString stringWithFormat:@"var target = browserEditableTarget();"
                                                                                   "if (!target) { return 'false'; }"
-                                                                                  "if (typeof target.value !== 'undefined') { target.value = '%@'; }"
+                                                                                  "if (typeof target.value !== 'undefined') {"
+                                                                                      // Use the prototype's setter: frameworks such as React shadow "value" on the element
+                                                                                      // and ignore the input event if the value was assigned through that shadow.
+                                                                                      "var valueDescriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value');"
+                                                                                      "if (valueDescriptor && valueDescriptor.set) { valueDescriptor.set.call(target, '%@'); }"
+                                                                                      "else { target.value = '%@'; }"
+                                                                                  "}"
                                                                                   "else { target.textContent = '%@'; }"
                                                                                   "if (target.dispatchEvent) {"
                                                                                       "target.dispatchEvent(new Event('input', { bubbles: true }));"
                                                                                       "target.dispatchEvent(new Event('change', { bubbles: true }));"
                                                                                   "}"
-                                                                                  "return 'true';", escapedText, escapedText]];
+                                                                                  "return 'true';", escapedText, escapedText, escapedText]];
     }];
     [alertController addAction:doneAction];
     if ([testedFormResponse isEqualToString:@"true"]) {
